@@ -8,6 +8,10 @@ once a first tagged release is published.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Measurement fixes. **Results measured with 0.2.0 can be wrong without any warning: measure those series again with this version.** On the reference series of `testdata/fits` (108 frames, 8 bright stars), 0.2.0 loses every star and the magnitudes scatter by 1.3–3.4 mag; this version follows all of them in every frame, with a scatter of 0.004–0.010 mag.
+
 ### Added
 - A "Series..." button opens a new Series inspector dialog listing every loaded image with its most recent processing status (OK / Error with the specific failure message / Excluded / not yet processed), an "Inspect" button to preview it visually, and an "Include" checkbox to exclude it from the next Process run. This replaces the previous "N epoch(s) skipped: [raw error list]" dialog as the way to find out which files failed and why.
 - `fits.Image` gains an `Included` field (session-only, defaults to true on every load, not persisted in saved sessions) controlling whether Process attempts that image.
