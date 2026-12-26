@@ -11,7 +11,7 @@
   #define MyAppVersion "0.0.0"
 #endif
 #ifndef SrcDir
-  #define SrcDir "..\..\fyne-cross\dist\windows-amd64"
+  #define SrcDir "..\..\cmd\starflux"
 #endif
 #ifndef OutDir
   #define OutDir "..\..\release"
