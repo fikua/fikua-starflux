@@ -193,3 +193,27 @@ func TestWorst(t *testing.T) {
 		t.Errorf("worst with a NaN = %v, want NaN", got)
 	}
 }
+
+func TestReadFotoDif(t *testing.T) {
+	points, err := readFotoDif("../../testdata/period-analysis/i2.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(points) != 104 || points[0] != (timeseries.Point{JD: 2455791.37489, DiffMag: 0.00985}) {
+		t.Errorf("%d points, first %+v; want 104, starting at JD 2455791.37489 with 0.00985", len(points), points[0])
+	}
+	if _, err := readFotoDif("../../testdata/README.md"); err == nil {
+		t.Error("a file without measurements: want an error, got nil")
+	}
+	if _, err := readFotoDif("missing.txt"); err == nil {
+		t.Error("a missing file: want an error, got nil")
+	}
+}
+
+func TestConstantStars_reportsLostStars(t *testing.T) {
+	// The synthetic field has no stars at the benchmark's positions.
+	series, _, _ := syntheticSeries(1)
+	if _, err := constantStars(series[:10]); err == nil {
+		t.Error("want an error when the stars cannot be measured, got nil")
+	}
+}

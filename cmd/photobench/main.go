@@ -45,7 +45,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 }
 
-func runMeasure(args []string, stdout, stderr io.Writer) error {
+// measureOptions is what "photobench measure" was asked to do.
+type measureOptions struct {
+	dir    string
+	target tracking.Star
+	comps  []tracking.Star
+	cfg    config.Config
+}
+
+func parseMeasure(args []string, stderr io.Writer) (measureOptions, error) {
 	cfg := config.Default()
 	var target tracking.Star
 	var comps []tracking.Star
@@ -70,27 +78,40 @@ func runMeasure(args []string, stdout, stderr io.Writer) error {
 	})
 	flags.IntVar(&cfg.CentroidHalfWidth, "centroid", cfg.CentroidHalfWidth, "half-width of the centroid box in pixels")
 	if err := flags.Parse(args); err != nil {
-		return err
+		return measureOptions{}, err
 	}
 	if flags.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q\n%s", flags.Arg(0), usage)
+		return measureOptions{}, fmt.Errorf("unexpected argument %q\n%s", flags.Arg(0), usage)
 	}
-	if *dir == "" || target.Name == "" || len(comps) == 0 {
+	opts := measureOptions{dir: *dir, target: target, comps: comps, cfg: cfg}
+	return opts, opts.validate()
+}
+
+func (o measureOptions) validate() error {
+	if o.dir == "" || o.target.Name == "" || len(o.comps) == 0 {
 		return fmt.Errorf("-dir, -target and at least one -comp are required\n%s", usage)
 	}
-	for _, c := range comps {
-		if c.X == target.X && c.Y == target.Y {
+	for _, c := range o.comps {
+		if c.X == o.target.X && c.Y == o.target.Y {
 			return fmt.Errorf("the target %v,%v is also a comparison star", c.X, c.Y)
 		}
 	}
-	if cfg.CentroidHalfWidth < 1 || cfg.CentroidHalfWidth > maxPixels {
-		return fmt.Errorf("-centroid must be between 1 and %d, got %d", maxPixels, cfg.CentroidHalfWidth)
+	if half := o.cfg.CentroidHalfWidth; half < 1 || half > maxPixels {
+		return fmt.Errorf("-centroid must be between 1 and %d, got %d", maxPixels, half)
 	}
-	if a := cfg.Aperture; !(a.R > 0 && a.RIn >= a.R && a.ROut > a.RIn) {
+	if a := o.cfg.Aperture; !(a.R > 0 && a.RIn >= a.R && a.ROut > a.RIn) {
 		return fmt.Errorf("radii must satisfy 0 < aperture <= inner annulus < outer annulus, got %v, %v, %v", a.R, a.RIn, a.ROut)
 	}
+	return nil
+}
 
-	series, loadErrs, err := fits.LoadDir(*dir)
+func runMeasure(args []string, stdout, stderr io.Writer) error {
+	opts, err := parseMeasure(args, stderr)
+	if err != nil {
+		return err
+	}
+
+	series, loadErrs, err := fits.LoadDir(opts.dir)
 	if err != nil {
 		return err
 	}
@@ -101,7 +122,7 @@ func runMeasure(args []string, stdout, stderr io.Writer) error {
 		img.Included = true
 	}
 
-	result := tracking.MeasureSeries(series, target, comps, cfg)
+	result := tracking.MeasureSeries(series, opts.target, opts.comps, opts.cfg)
 	for _, o := range result.Outcomes {
 		if o.Err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", filepath.Base(o.Image.Path), o.Err)
@@ -124,7 +145,7 @@ func runMeasure(args []string, stdout, stderr io.Writer) error {
 		measured++
 	}
 	if measured == 0 {
-		return fmt.Errorf("no image of %s could be measured", *dir)
+		return fmt.Errorf("no image of %s could be measured", opts.dir)
 	}
 	return nil
 }
@@ -179,7 +200,7 @@ func parsePair(s string) (a, b float64, err error) {
 		return 0, 0, err
 	}
 	for _, v := range []float64{a, b} {
-		if !(math.Abs(v) <= maxPixels) { // also true for NaN
+		if math.IsNaN(v) || math.Abs(v) > maxPixels {
 			return 0, 0, fmt.Errorf("%v is not a usable number of pixels", v)
 		}
 	}

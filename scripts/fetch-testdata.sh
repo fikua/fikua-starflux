@@ -10,7 +10,7 @@ dest="$root/testdata/external/hatp32"
 
 count() { find -L "$dest" -name '*.FITS' 2>/dev/null | wc -l | tr -d ' '; }
 
-if [ "$(count)" = "$want" ]; then
+if [[ "$(count)" == "$want" ]]; then
   echo "HAT-P-32 b: already in $dest"
   exit 0
 fi
@@ -23,7 +23,7 @@ git -C "$tmp" checkout -q FETCH_HEAD -- HatP32Dec202017
 mkdir -p "$dest"
 cp "$tmp"/HatP32Dec202017/*.FITS "$dest"/
 
-if [ "$(count)" != "$want" ]; then
+if [[ "$(count)" != "$want" ]]; then
   echo "HAT-P-32 b: $(count) images in $dest, want $want" >&2
   exit 1
 fi
