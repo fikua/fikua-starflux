@@ -1,6 +1,7 @@
 package timeseries
 
 import (
+	"fmt"
 	"math"
 	"reflect"
 	"testing"
@@ -368,5 +369,41 @@ func TestIsPossibleVariable_aboveAndBelowThreshold(t *testing.T) {
 	}
 	if IsPossibleVariable(points, 100.0) {
 		t.Error("IsPossibleVariable() = true, want false for a ratio well below threshold 100.0")
+	}
+}
+
+// Regression test: the fit squared full Julian Dates (about 2.4 million),
+// which leaves no digits for the few hours of a night. Over the whole
+// series, a real tilt of 0.10 mag/day came out as -0.01 with 20 images and
+// as 0.20 with 108.
+func TestFitBaseline_realJulianDates(t *testing.T) {
+	const start, tilt = 2455791.36, 0.10
+	for _, n := range []int{20, 108, 400} {
+		points := make([]Point, n)
+		for i := range points {
+			jd := start + 0.00233*float64(i)
+			points[i] = Point{JD: jd, DiffMag: 2.6 + tilt*(jd-start)}
+		}
+		end := points[n-1].JD
+		quarter := (end - start) / 4
+		for name, ranges := range map[string][][2]float64{
+			"whole series":              {{start, end}},
+			"both sides of the transit": {{start, start + quarter}, {end - quarter, end}},
+		} {
+			t.Run(fmt.Sprintf("%d images, %s", n, name), func(t *testing.T) {
+				slope, intercept, err := FitBaseline(points, ranges)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if math.Abs(slope-tilt) > 1e-6 {
+					t.Errorf("slope = %v mag/day, want %v", slope, tilt)
+				}
+				for i, p := range SubtractTilt(points, slope, intercept) {
+					if math.Abs(p.DiffMag) > 1e-6 {
+						t.Fatalf("corrected point %d = %v mag, want a flat curve at 0", i, p.DiffMag)
+					}
+				}
+			})
+		}
 	}
 }
