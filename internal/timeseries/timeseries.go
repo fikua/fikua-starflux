@@ -146,16 +146,22 @@ func SeriesWithObservations(obs []Observation) (points []Point, skipped []Skippe
 // any range, or if all of them share the same JD (a degenerate fit).
 func FitBaseline(points []Point, ranges [][2]float64) (slope, intercept float64, err error) {
 	var n int
-	var sumX, sumY, sumXX, sumXY float64
+	var origin, sumX, sumY, sumXX, sumXY float64
 	for _, p := range points {
 		if !inAnyRange(p.JD, ranges) {
 			continue
 		}
+		if n == 0 {
+			origin = p.JD
+		}
 		n++
-		sumX += p.JD
+		// Dates count from the first point: the square of a full Julian
+		// Date leaves no digits for the few hours of a night.
+		x := p.JD - origin
+		sumX += x
 		sumY += p.DiffMag
-		sumXX += p.JD * p.JD
-		sumXY += p.JD * p.DiffMag
+		sumXX += x * x
+		sumXY += x * p.DiffMag
 	}
 	if n < 2 {
 		return 0, 0, fmt.Errorf("timeseries: FitBaseline: need at least 2 points within the given range(s), found %d", n)
@@ -166,7 +172,7 @@ func FitBaseline(points []Point, ranges [][2]float64) (slope, intercept float64,
 		return 0, 0, fmt.Errorf("timeseries: FitBaseline: degenerate fit (all points share the same JD)")
 	}
 	slope = (nf*sumXY - sumX*sumY) / denom
-	intercept = (sumY - slope*sumX) / nf
+	intercept = (sumY-slope*sumX)/nf - slope*origin
 	return slope, intercept, nil
 }
 
