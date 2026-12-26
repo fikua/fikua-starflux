@@ -2,9 +2,7 @@ package acceptance
 
 import (
 	"encoding/json"
-	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -116,24 +114,35 @@ func overlap(a, b string) bool {
 // Example 3: 0.3.1 has the same five installers as 0.3.0.
 func TestExample3_TheReleaseBuildsTheSameFiveInstallers(t *testing.T) {
 	w, p := publisher(t)
+	checkBuildsTheFive(t, builders(t, w, p), versionTag)
+}
+
+func checkBuildsTheFive(t *testing.T, jobs []job, e event) {
+	t.Helper()
 	var names []string
-	for _, j := range builders(t, w, p) {
-		if !j.runsOn(t, versionTag, false) {
-			t.Errorf("job %s does not run for a v* tag: its installers are missing", j.id)
+	for _, j := range jobs {
+		if !j.runsOn(t, e, false) {
+			t.Errorf("job %s does not run for %s: its installers are missing", j.id, e)
 			continue
 		}
-		if !slices.ContainsFunc(j.steps, func(s step) bool {
-			return s.runsOn(t, j, versionTag, false) && slices.ContainsFunc(s.script.commands, packagesTheApp)
-		}) {
+		if !j.packages(t, e) {
 			t.Errorf("job %s does not run `fyne package`: it does not make the application", j.id)
 		}
-		names = append(names, installerNames(t, j)...)
+		names = append(names, installerNames(t, j, e)...)
 	}
 	for _, want := range installers {
 		if !slices.ContainsFunc(names, func(name string) bool { return overlap(name, want) }) {
-			t.Errorf("no job makes %s; the names found are %v", want, names)
+			t.Errorf("no job makes %s for %s; the names found are %v", want, e, names)
 		}
 	}
+}
+
+// packages reports whether the job makes the application for the event.
+func (j job) packages(t *testing.T, e event) bool {
+	t.Helper()
+	return slices.ContainsFunc(j.steps, func(s step) bool {
+		return s.runsOn(t, j, e, false) && slices.ContainsFunc(s.script.commands, packagesTheApp)
+	})
 }
 
 func packagesTheApp(c command) bool {
@@ -146,12 +155,12 @@ func packagesTheApp(c command) bool {
 
 // installerNames gives the file names of installers that the commands and the
 // uploads of a job use.
-func installerNames(t *testing.T, j job) []string {
+func installerNames(t *testing.T, j job, e event) []string {
 	t.Helper()
 	var names []string
 	vars := map[string][]string{}
 	for _, s := range j.steps {
-		if !s.runsOn(t, j, versionTag, false) {
+		if !s.runsOn(t, j, e, false) {
 			continue
 		}
 		for key, values := range s.script.vars {
@@ -209,7 +218,7 @@ func TestExample8_NothingIsPublishedWhenTheJobOfAnInstallerFails(t *testing.T) {
 		if !w.waitsFor(p, j.id) {
 			t.Errorf("job %s publishes without waiting for %s", p.id, j.id)
 		}
-		if j.hidesFailure || slices.ContainsFunc(j.steps, func(s step) bool { return s.hidesFailure }) {
+		if j.canHideFailure() {
 			t.Errorf("job %s has continue-on-error: when its installer fails, the release goes on", j.id)
 		}
 	}
@@ -243,86 +252,149 @@ func TestExample8_NothingIsPublishedUnlessTheFiveInstallersArrive(t *testing.T) 
 	}
 }
 
-type publication struct {
-	published bool
-	tag       string
-	files     []string // the files of the release when it became public
-	output    string
+// Example 8: the job may run again, by hand or after a failure half way.
+func TestExample8_RunningTheReleaseAgainIsSafe(t *testing.T) {
+	_, p := publisher(t)
+	t.Run("a published version is not touched", func(t *testing.T) {
+		got := runPublisherOn(t, p, "published", installers, installers)
+		if got.failed {
+			t.Errorf("the job fails:\n%s", got.output)
+		}
+		for _, c := range got.calls {
+			if !c.starts("gh", "release", "view") && !c.starts("gh", "release", "list") {
+				t.Errorf("it changes a published release: %s", c)
+			}
+		}
+	})
+	for _, present := range [][]string{installers[:1], installers[2:4], installers} {
+		t.Run("a draft with "+strings.Join(present, " "), func(t *testing.T) {
+			got := runPublisherOn(t, p, "draft", present, installers)
+			if got.failed || !got.published {
+				t.Fatalf("the release is not finished:\n%s", got.output)
+			}
+			if !slices.Equal(got.files, installers) {
+				t.Errorf("published files = %v, want exactly %v", got.files, installers)
+			}
+		})
+	}
 }
 
-// fakeGH behaves like `gh` for one release and writes every call to a file.
+// Example 3: the website shows the latest release, so the one that has just
+// been published has to be it.
+func TestExample3_TheNewVersionIsTheLatestRelease(t *testing.T) {
+	_, p := publisher(t)
+	got := runPublisher(t, p, installers)
+	if !got.published {
+		t.Fatalf("the release is not published:\n%s", got.output)
+	}
+	if !got.publishing.has("--latest") && !got.publishing.has("--latest=true") {
+		t.Errorf("the version is published without `--latest`: %s", got.publishing)
+	}
+	if got.publishing.has("--prerelease") || got.publishing.has("--prerelease=true") || got.publishing.has("-p") {
+		t.Errorf("a pre-release is never the latest: %s", got.publishing)
+	}
+	if len(releasePleaseSteps(t)) > 0 && releasePleaseOption(t, "prerelease") {
+		t.Error("release-please prepares a pre-release, which is never the latest")
+	}
+}
+
+type publication struct {
+	published, failed bool
+	tag               string
+	files             []string // the files of the release when it became public
+	calls             []command
+	publishing        command // the call that made it public
+	output            string
+}
+
+// fakeGH behaves like `gh` for one release (absent, draft or published) and
+// writes every call to a file.
 const fakeGH = `#!/bin/sh
-for word in "$@"; do printf '%s\n' "$word" >> "$FAKE_GH/calls"; done
-printf '\036\n' >> "$FAKE_GH/calls"
+for word in "$@"; do printf '%s\n' "$word" >> "$FAKE/calls"; done
+printf '\036\n' >> "$FAKE/calls"
+state=$(cat "$FAKE/state")
+all=" $* "
+add() {
+  for file in "$@"; do
+    case "$file" in
+    *.tar.gz | *.dmg | *.exe)
+      name=$(basename "$file")
+      case "$all" in *" --clobber "*) ;; *)
+        if [ -f "$FAKE/assets/$name" ]; then
+          echo "asset under the same name already exists: $name" >&2
+          exit 1
+        fi ;;
+      esac
+      touch "$FAKE/assets/$name" ;;
+    esac
+  done
+}
 case "$1 $2" in
-"release view") [ -f "$FAKE_GH/exists" ] ;;
-"release create") [ ! -f "$FAKE_GH/exists" ] && touch "$FAKE_GH/exists" ;;
-"release upload" | "release edit") [ -f "$FAKE_GH/exists" ] ;;
+"release list") exit 0 ;;
+"release create")
+  if [ "$state" != absent ]; then echo "a release with the same tag name already exists" >&2; exit 1; fi
+  add "$@"
+  case "$all" in
+  *" --draft "* | *" --draft=true "* | *" -d "*) echo draft > "$FAKE/state" ;;
+  *) echo published > "$FAKE/state" ;;
+  esac
+  exit 0 ;;
+esac
+if [ "$state" = absent ]; then echo "release not found" >&2; exit 1; fi
+case "$1 $2" in
+"release view")
+  draft=false
+  if [ "$state" = draft ]; then draft=true; fi
+  case "$all" in
+  *isDraft*--jq* | *isDraft*" -q "* | *--jq*isDraft* | *" -q "*isDraft*) echo "$draft" ;;
+  *isDraft*) echo "{\"isDraft\":$draft}" ;;
+  *assets*) ls "$FAKE/assets" ;;
+  esac ;;
+"release upload") add "$@" ;;
+"release edit")
+  case "$all" in *" --draft=false "*) echo published > "$FAKE/state" ;; esac ;;
 esac
 `
 
-// runPublisher runs the steps of the job in order, as GitHub does for a v*
-// tag, with these installers as the downloaded files.
+// runPublisher runs the job that publishes, for a v* tag, with these
+// installers as the downloaded files and the release as release-please
+// leaves it.
 func runPublisher(t *testing.T, p job, files []string) publication {
 	t.Helper()
-	dir, tools := t.TempDir(), t.TempDir()
-	write(t, filepath.Join(tools, "gh"), fakeGH, 0o700)
-	write(t, filepath.Join(tools, "calls"), "", 0o600)
+	state := "absent"
 	if skip, draft := releasePleaseMode(t); draft && !skip {
-		write(t, filepath.Join(tools, "exists"), "", 0o600)
+		state = "draft"
 	}
-	values := versionTag.values()
-	maps.Copy(values, p.values)
+	return runPublisherOn(t, p, state, nil, files)
+}
 
-	failed := false
-	var output strings.Builder
-	for _, s := range p.steps {
-		if !s.runsOn(t, p, versionTag, failed) {
-			continue
-		}
+// runPublisherOn does the same with a release in another state, which already
+// has the files in present.
+func runPublisherOn(t *testing.T, p job, state string, present, files []string) publication {
+	t.Helper()
+	box := newSandbox(t, p, versionTag, map[string]string{"gh": fakeGH})
+	write(t, filepath.Join(box.tools, "calls"), "", 0o600)
+	write(t, filepath.Join(box.tools, "state"), state+"\n", 0o600)
+	write(t, filepath.Join(box.tools, "assets", ".keep"), "", 0o600)
+	for _, name := range present {
+		write(t, filepath.Join(box.tools, "assets", name), "", 0o600)
+	}
+	box.onAction = func(s step) {
 		switch {
 		case slices.Contains(publishingActions, action(s)):
 			t.Fatalf("the test cannot run %s: publish with `gh release`", s.uses)
-		case action(s) == "actions/checkout":
-			linkRepository(t, dir)
 		case action(s) == "actions/download-artifact":
-			placeFiles(t, dir, s, files)
-		case s.run != "":
-			text, err := runStep(p, s, dir, tools, values)
-			output.WriteString(text)
-			failed = failed || (err != nil && !s.hidesFailure)
+			placeFiles(t, box.dir, s, files)
 		}
 	}
-	calls, err := os.ReadFile(filepath.Join(tools, "calls"))
+	box.runJob(t)
+	calls, err := os.ReadFile(filepath.Join(box.tools, "calls"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := readCalls(string(calls))
-	result.output = output.String()
+	result := readCalls(string(calls), present)
+	result.output, result.failed = box.output.String(), box.failed
 	return result
-}
-
-// runStep runs the script of a step with the shell options that GitHub uses.
-func runStep(p job, s step, dir, tools string, values map[string]string) (string, error) {
-	env := []string{
-		"PATH=" + tools + ":/usr/bin:/bin:/usr/sbin:/sbin", "FAKE_GH=" + tools, "HOME=" + dir, "RUNNER_TEMP=" + tools,
-		"GITHUB_REF_NAME=" + values["github.ref_name"], "GITHUB_REF=" + values["github.ref"],
-		"GITHUB_REPOSITORY=" + values["github.repository"], "GITHUB_OUTPUT=" + filepath.Join(tools, "output"),
-		"GITHUB_STEP_SUMMARY=" + filepath.Join(tools, "summary"),
-	}
-	for _, source := range []map[string]string{p.env, s.env} {
-		for key, value := range source {
-			env = append(env, key+"="+fill(value, values, ""))
-		}
-	}
-	options := []string{"-e", "-c", fill(s.run, values, "")}
-	if s.shell == "bash" {
-		options = append([]string{"-o", "pipefail"}, options...)
-	}
-	cmd := exec.Command("/bin/bash", options...)
-	cmd.Dir, cmd.Env = dir, env
-	text, err := cmd.CombinedOutput()
-	return string(text), err
 }
 
 func write(t *testing.T, name, text string, mode os.FileMode) {
@@ -364,11 +436,20 @@ func placeFiles(t *testing.T, dir string, s step, files []string) {
 	}
 }
 
-// readCalls follows the calls to `gh` until the release is public.
-func readCalls(log string) publication {
-	var result publication
+// readCalls follows the calls to `gh` until the release is public. The release
+// already had the files in present.
+func readCalls(log string, present []string) publication {
+	result := publication{files: slices.Clone(present)}
 	for _, call := range strings.Split(log, "\x1e\n") {
-		c := command{words: append([]string{"gh"}, strings.Fields(call)...)}
+		words := strings.Split(strings.TrimSuffix(call, "\n"), "\n")
+		if len(words) < 2 {
+			continue
+		}
+		c := command{words: append([]string{"gh"}, words...)}
+		result.calls = append(result.calls, c)
+		if result.published {
+			continue
+		}
 		if c.starts("gh", "release", "create") || c.starts("gh", "release", "upload") {
 			for _, word := range c.words[3:] {
 				file, _, _ := strings.Cut(word, "#")
@@ -378,14 +459,14 @@ func readCalls(log string) publication {
 			}
 		}
 		if publishesRelease(c) {
-			result.published = true
+			result.published, result.publishing = true, c
 			if at := slices.IndexFunc(c.words, func(w string) bool { return strings.HasPrefix(w, "v") }); at >= 0 {
 				result.tag = c.words[at]
 			}
-			break
 		}
 	}
 	slices.Sort(result.files)
+	result.files = slices.Compact(result.files)
 	return result
 }
 
@@ -399,6 +480,25 @@ func TestExample8_ReleasePleaseDoesNotPublishAnEmptyRelease(t *testing.T) {
 	}
 	if draft && !skip && !releasePleaseOption(t, "force-tag-creation") {
 		t.Error("a draft has no tag until it is published, and the installers start from the tag: release-please needs `force-tag-creation`")
+	}
+}
+
+// Example 8: GitHub starts no workflow from a tag that GITHUB_TOKEN creates.
+// With that token the draft would wait for its installers for ever.
+func TestExample8_TheTagOfReleasePleaseStartsTheRelease(t *testing.T) {
+	if skip, _ := releasePleaseMode(t); skip {
+		return // release-please creates no tag
+	}
+	for _, s := range releasePleaseSteps(t) {
+		token := strings.ToLower(s.rawWith["token"])
+		switch {
+		case token == "":
+			t.Error("release-please has no `token`: by default it uses GITHUB_TOKEN, and its tag starts no workflow")
+		case strings.Contains(token, "github_token"), strings.Contains(token, "github.token"):
+			t.Errorf("release-please uses %s: its tag starts no workflow", s.rawWith["token"])
+		case !strings.Contains(token, "secrets.") && !strings.Contains(token, "steps."):
+			t.Errorf("the test cannot see which token %s is", s.rawWith["token"])
+		}
 	}
 }
 

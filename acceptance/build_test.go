@@ -164,3 +164,90 @@ func bringsTheImages(s step) bool {
 	}
 	return slices.ContainsFunc(s.script.commands, func(c command) bool { return c.starts("git", "lfs", "pull") })
 }
+
+// Examples 7 and 8: an update that breaks an installer is seen in its pull
+// request, not on the day of the release.
+func TestExample7_APullRequestThatChangesTheApplicationBuildsTheInstallers(t *testing.T) {
+	for _, file := range []string{
+		"go.mod", "go.sum", "tools/go.mod", "tools/go.sum",
+		"cmd/starflux/main.go", "cmd/starflux/Icon.png", "internal/photometry/photometry.go",
+		"packaging/windows/starflux.iss", ".github/workflows/release.yml",
+	} {
+		t.Run(file, func(t *testing.T) {
+			read(t, file) // the list must follow the repository
+			var jobs []job
+			for _, w := range loadWorkflows(t) {
+				if !startsOn(w.on, pullRequest) || !changeStarts(t, asMap(asMap(w.on)["pull_request"]), file) {
+					continue
+				}
+				for _, j := range w.jobs {
+					if j.runsOn(t, pullRequest, false) && j.packages(t, pullRequest) && !j.canHideFailure() {
+						jobs = append(jobs, j)
+					}
+				}
+			}
+			checkBuildsTheFive(t, jobs, pullRequest)
+		})
+	}
+}
+
+func (j job) canHideFailure() bool {
+	return j.hidesFailure || slices.ContainsFunc(j.steps, func(s step) bool { return s.hidesFailure })
+}
+
+// changeStarts reports whether a pull request that only changes this file
+// passes the filters, when it is opened and in each update.
+func changeStarts(t *testing.T, filters map[string]any, file string) bool {
+	t.Helper()
+	types := asList(filters["types"])
+	if len(types) > 0 && !(slices.Contains(types, "opened") && slices.Contains(types, "synchronize")) {
+		return false
+	}
+	if branches := filters["branches"]; branches != nil && !matchesAny(branches, "main") {
+		return false
+	}
+	if paths := filters["paths"]; paths != nil {
+		return matchesPath(t, asList(paths), file)
+	}
+	return !matchesPath(t, asList(filters["paths-ignore"]), file)
+}
+
+// matchesPath follows the patterns of GitHub for `paths`: the last one that
+// matches decides, `*` stops at a slash and `**` does not.
+func matchesPath(t *testing.T, patterns []string, file string) bool {
+	t.Helper()
+	matched := false
+	for _, pattern := range patterns {
+		pattern, negative := strings.CutPrefix(pattern, "!")
+		if strings.ContainsAny(pattern, "?+[]") {
+			t.Fatalf("the test does not understand the path %q", pattern)
+		}
+		if matchPath(pattern, file) {
+			matched = !negative
+		}
+	}
+	return matched
+}
+
+func matchPath(pattern, file string) bool {
+	if rest, ok := strings.CutPrefix(pattern, "**/"); ok && matchPath(rest, file) {
+		return true // `**/go.mod` is also the go.mod of the root
+	}
+	if pattern == "" || file == "" {
+		return pattern == file || strings.Trim(pattern, "*") == ""
+	}
+	if pattern[0] != '*' {
+		return pattern[0] == file[0] && matchPath(pattern[1:], file[1:])
+	}
+	rest := strings.TrimLeft(pattern, "*")
+	deep := len(pattern)-len(rest) > 1
+	for i := 0; i <= len(file); i++ {
+		if matchPath(rest, file[i:]) {
+			return true
+		}
+		if i < len(file) && file[i] == '/' && !deep {
+			return false
+		}
+	}
+	return false
+}

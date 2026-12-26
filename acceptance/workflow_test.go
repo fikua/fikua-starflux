@@ -16,6 +16,7 @@ const root = ".."
 type step struct {
 	uses, run, shell, condition string
 	with, env                   map[string]string
+	rawWith                     map[string]string // with its ${{ }}
 	hidesFailure                bool
 	script                      script
 }
@@ -27,6 +28,7 @@ type job struct {
 	needs        []string
 	conditions   []string
 	container    string
+	runsOnLabel  string
 	values       map[string]string // matrix.* and env.*
 	env          map[string]string
 	hidesFailure bool
@@ -120,7 +122,8 @@ func loadJob(t *testing.T, file, id string, data map[string]any, env map[string]
 		}
 		j.container = fill(j.container, j.values, "${}")
 		defaults := asText(asMap(asMap(data["defaults"])["run"])["shell"])
-		windows := strings.Contains(fill(strings.Join(asList(data["runs-on"]), " "), j.values, ""), "windows")
+		j.runsOnLabel = fill(strings.Join(asList(data["runs-on"]), " "), j.values, "")
+		windows := strings.Contains(j.runsOnLabel, "windows")
 		if defaults == "" && windows {
 			defaults = "pwsh"
 		}
@@ -164,6 +167,7 @@ func loadSteps(t *testing.T, value any, j job, defaultShell string) []step {
 			shell:        asText(data["shell"]),
 			condition:    asText(data["if"]),
 			with:         texts(data["with"]),
+			rawWith:      texts(data["with"]),
 			env:          texts(data["env"]),
 			hidesFailure: isTrue(data["continue-on-error"]),
 			run:          asText(data["run"]),
