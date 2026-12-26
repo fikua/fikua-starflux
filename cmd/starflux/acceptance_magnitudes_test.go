@@ -60,7 +60,7 @@ func TestNever_AnUpdateChangesTheMagnitudesOfTheRealSeries(t *testing.T) {
 	for _, want := range measuredStars {
 		target := ui.Star{Name: "VAR-1", Role: ui.RoleTarget, X: want.x, Y: want.y}
 		app := &appState{series: series, cfg: config.Default(), imageStatus: map[string]imageStatus{}}
-		observations := app.measureSeries(target, comparisonStars).obs
+		observations := app.measureSeries(target, comparisonStars).Observations
 		points, _ := timeseries.SeriesWithObservations(observations)
 		if len(points) != seriesLength {
 			t.Errorf("star (%v, %v): %d images measured, want %d", want.x, want.y, len(points), seriesLength)

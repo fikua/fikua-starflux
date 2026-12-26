@@ -358,12 +358,25 @@ func TestLoad_missingFile(t *testing.T) {
 	}
 }
 
+func TestLoad_emptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.fits")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("expected an error for an empty file, got nil")
+	}
+}
+
 func TestJulianDate(t *testing.T) {
 	cases := []struct {
 		dateObs string
 		want    float64
 	}{
 		{"2000-01-01T12:00:00", 2451545.0}, // J2000.0 epoch, a well-known reference value
+		{"2000-01-01T05:00:00.000-0700", 2451545.0},
+		{"2000-01-01T14:00:00+02:00", 2451545.0},
+		{"1999-12-31T22:00:00-1400", 2451545.0}, // the UTC day differs from the local one
 		{"", 0},
 		{"not-a-date", 0},
 	}
