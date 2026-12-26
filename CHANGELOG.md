@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 once a first tagged release is published.
 
+## [0.3.1](https://github.com/fikua/fikua-starflux/compare/v0.3.0...v0.3.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** no known vulnerabilities in the application or its packaging ([#10](https://github.com/fikua/fikua-starflux/issues/10)) ([b206701](https://github.com/fikua/fikua-starflux/commit/b2067013d8d3f23f342189e00cdd8a60e32bfd23))
+
 ## [Unreleased]
 
 ## [0.3.0] - 2026-12-23
