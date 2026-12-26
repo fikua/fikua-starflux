@@ -1,4 +1,4 @@
-package main
+package tracking
 
 import (
 	"math"
@@ -6,7 +6,6 @@ import (
 
 	"github.com/fikua/fikua-starflux/internal/config"
 	"github.com/fikua/fikua-starflux/internal/fits"
-	"github.com/fikua/fikua-starflux/internal/ui"
 )
 
 // newTestImage builds a synthetic flat-background *fits.Image, so tracking
@@ -49,10 +48,10 @@ func addGaussianStarSignal(img *fits.Image, cx, cy, amplitude, sigma float64) {
 	}
 }
 
-// TestMeasureOneImage_targetSuccessCompFailureRecordsNoDrift is a regression
+// TestMeasure_targetSuccessCompFailureRecordsNoDrift is a regression
 // test for a crash reported against the app: Process paniced with "index
 // out of range" building the tracking-drift plot. The root cause was that
-// starTracker.measureTarget appended to t.targetDrift as soon as the target
+// Tracker.measureTarget appended to t.targetDrift as soon as the target
 // star's own measurement succeeded, before comparison stars were measured.
 // When a comparison star then failed for that same frame, the frame
 // contributed no observation at all, but the drift entry had already been
@@ -62,9 +61,9 @@ func addGaussianStarSignal(img *fits.Image, cx, cy, amplitude, sigma float64) {
 //
 // This test builds one frame where the target measures successfully but
 // the sole comparison star has no signal nearby (forcing photometry.Measure
-// to fail with "no signal above background"), and asserts measureOneImage
+// to fail with "no signal above background"), and asserts Measure
 // fails the whole frame WITHOUT recording a drift entry for it.
-func TestMeasureOneImage_targetSuccessCompFailureRecordsNoDrift(t *testing.T) {
+func TestMeasure_targetSuccessCompFailureRecordsNoDrift(t *testing.T) {
 	const w, h = 61, 61
 	img := newTestImage(w, h, 100) // flat sky background
 	addStarSignal(img, 30, 30, 5000)
@@ -73,35 +72,35 @@ func TestMeasureOneImage_targetSuccessCompFailureRecordsNoDrift(t *testing.T) {
 	// background", failing the whole frame after the target already
 	// succeeded.
 
-	target := ui.Star{Name: "VAR-1", Role: ui.RoleTarget, X: 30, Y: 30}
-	comp := ui.Star{Name: "COMP-1", Role: ui.RoleComparison, X: 50, Y: 50}
-	tracker := newStarTracker(target, []ui.Star{comp})
+	target := Star{Name: "VAR-1", X: 30, Y: 30}
+	comp := Star{Name: "COMP-1", X: 50, Y: 50}
+	tracker := NewTracker(target, []Star{comp})
 
-	_, err := measureOneImage(tracker, img, config.Default())
+	_, err := tracker.Measure(img, config.Default())
 	if err == nil {
-		t.Fatal("measureOneImage: expected an error (comparison star has no signal), got nil")
+		t.Fatal("Measure: expected an error (comparison star has no signal), got nil")
 	}
 	if len(tracker.targetDrift) != 0 {
 		t.Errorf("targetDrift = %v after a frame that failed on the comparison star, want empty: a frame that contributes no observation must not contribute a drift entry either, or the drift slice desyncs from the observations it's plotted against", tracker.targetDrift)
 	}
 }
 
-// TestMeasureOneImage_fullSuccessRecordsOneDriftEntry confirms the ordinary
+// TestMeasure_fullSuccessRecordsOneDriftEntry confirms the ordinary
 // success path still records exactly one drift entry per successfully
-// measured frame (the invariant TestMeasureOneImage_targetSuccessCompFailureRecordsNoDrift
+// measured frame (the invariant TestMeasure_targetSuccessCompFailureRecordsNoDrift
 // depends on not being trivially satisfied by "never record anything").
-func TestMeasureOneImage_fullSuccessRecordsOneDriftEntry(t *testing.T) {
+func TestMeasure_fullSuccessRecordsOneDriftEntry(t *testing.T) {
 	const w, h = 61, 61
 	img := newTestImage(w, h, 100)
 	addStarSignal(img, 30, 30, 5000)
 	addStarSignal(img, 50, 50, 5000)
 
-	target := ui.Star{Name: "VAR-1", Role: ui.RoleTarget, X: 30, Y: 30}
-	comp := ui.Star{Name: "COMP-1", Role: ui.RoleComparison, X: 50, Y: 50}
-	tracker := newStarTracker(target, []ui.Star{comp})
+	target := Star{Name: "VAR-1", X: 30, Y: 30}
+	comp := Star{Name: "COMP-1", X: 50, Y: 50}
+	tracker := NewTracker(target, []Star{comp})
 
-	if _, err := measureOneImage(tracker, img, config.Default()); err != nil {
-		t.Fatalf("measureOneImage: %v", err)
+	if _, err := tracker.Measure(img, config.Default()); err != nil {
+		t.Fatalf("Measure: %v", err)
 	}
 	if len(tracker.targetDrift) != 1 {
 		t.Errorf("targetDrift = %v after one fully successful frame, want exactly 1 entry", tracker.targetDrift)
@@ -137,13 +136,13 @@ func TestMeasureFrame_wrongNeighborLockCaughtByPatternCheck(t *testing.T) {
 	addGaussianStarSignal(frame1, 50, 50, 5000, 3) // comp1
 	addGaussianStarSignal(frame1, 30, 80, 5000, 3) // comp2
 
-	target := ui.Star{Name: "VAR-1", Role: ui.RoleTarget, X: 30, Y: 30}
-	comp1 := ui.Star{Name: "COMP-1", Role: ui.RoleComparison, X: 50, Y: 50}
-	comp2 := ui.Star{Name: "COMP-2", Role: ui.RoleComparison, X: 30, Y: 80}
-	tracker := newStarTracker(target, []ui.Star{comp1, comp2})
+	target := Star{Name: "VAR-1", X: 30, Y: 30}
+	comp1 := Star{Name: "COMP-1", X: 50, Y: 50}
+	comp2 := Star{Name: "COMP-2", X: 30, Y: 80}
+	tracker := NewTracker(target, []Star{comp1, comp2})
 
-	if _, err := measureOneImage(tracker, frame1, config.Default()); err != nil {
-		t.Fatalf("frame 1 (baseline): measureOneImage: %v", err)
+	if _, err := tracker.Measure(frame1, config.Default()); err != nil {
+		t.Fatalf("frame 1 (baseline): Measure: %v", err)
 	}
 
 	// Frame 2: target and comp1 both drift by a small, mutually
@@ -159,9 +158,9 @@ func TestMeasureFrame_wrongNeighborLockCaughtByPatternCheck(t *testing.T) {
 	addGaussianStarSignal(frame2, 36.0, 75.0, 8000, 2) // wrong neighbor near comp2, brighter
 	addGaussianStarSignal(frame2, 30.3, 80.2, 4000, 2) // comp2's real star, following the consensus drift
 
-	_, err := measureOneImage(tracker, frame2, config.Default())
+	_, err := tracker.Measure(frame2, config.Default())
 	if err != nil {
-		t.Fatalf("measureOneImage: %v (want success, reacquired onto the correct, consensus-following star)", err)
+		t.Fatalf("Measure: %v (want success, reacquired onto the correct, consensus-following star)", err)
 	}
 	gotX, gotY := tracker.compX[1], tracker.compY[1]
 	if math.Hypot(gotX-30.3, gotY-80.2) > 1 {
@@ -208,13 +207,13 @@ func TestMeasureFrame_uniformFieldShiftRecovered(t *testing.T) {
 		addGaussianStarSignal(frame1, s.x, s.y, s.amp, 3)
 	}
 
-	target := ui.Star{Name: "VAR-1", Role: ui.RoleTarget, X: tracked[0].x, Y: tracked[0].y}
-	comp1 := ui.Star{Name: "COMP-1", Role: ui.RoleComparison, X: tracked[1].x, Y: tracked[1].y}
-	comp2 := ui.Star{Name: "COMP-2", Role: ui.RoleComparison, X: tracked[2].x, Y: tracked[2].y}
-	tracker := newStarTracker(target, []ui.Star{comp1, comp2})
+	target := Star{Name: "VAR-1", X: tracked[0].x, Y: tracked[0].y}
+	comp1 := Star{Name: "COMP-1", X: tracked[1].x, Y: tracked[1].y}
+	comp2 := Star{Name: "COMP-2", X: tracked[2].x, Y: tracked[2].y}
+	tracker := NewTracker(target, []Star{comp1, comp2})
 
-	if _, err := measureOneImage(tracker, frame1, config.Default()); err != nil {
-		t.Fatalf("frame 1 (baseline): measureOneImage: %v", err)
+	if _, err := tracker.Measure(frame1, config.Default()); err != nil {
+		t.Fatalf("frame 1 (baseline): Measure: %v", err)
 	}
 
 	frame2 := newTestImage(w, h, 100)
@@ -222,9 +221,9 @@ func TestMeasureFrame_uniformFieldShiftRecovered(t *testing.T) {
 		addGaussianStarSignal(frame2, s.x+shiftDX, s.y+shiftDY, s.amp, 3)
 	}
 
-	obs, err := measureOneImage(tracker, frame2, config.Default())
+	obs, err := tracker.Measure(frame2, config.Default())
 	if err != nil {
-		t.Fatalf("measureOneImage after uniform field shift: %v (want success via detectFieldShift)", err)
+		t.Fatalf("Measure after uniform field shift: %v (want success via detectFieldShift)", err)
 	}
 
 	gotX, gotY := tracker.targetX, tracker.targetY
@@ -234,5 +233,21 @@ func TestMeasureFrame_uniformFieldShiftRecovered(t *testing.T) {
 	}
 	if obs.Target.NetFlux <= 0 || obs.Comp.NetFlux <= 0 {
 		t.Errorf("obs = %+v, want positive flux for both target and combined comparison", obs)
+	}
+}
+
+// TestDetectFieldShift_isRepeatable is a regression test: with two equally
+// voted shifts the winner depended on Go's random map order, so the same
+// images gave a different light curve on every run.
+func TestDetectFieldShift_isRepeatable(t *testing.T) {
+	img := newTestImage(200, 200, 100)
+	addGaussianStarSignal(img, 112, 100, 5000, 1.5) // shift (+12, 0)
+	addGaussianStarSignal(img, 100, 76, 5000, 1.5)  // shift (0, -24)
+
+	for range 50 {
+		dx, dy, ok := detectFieldShift(img, []string{"T"}, []float64{100}, []float64{100}, config.Default())
+		if !ok || dx != 12 || dy != 0 {
+			t.Fatalf("detectFieldShift = (%v, %v, %v), want the smaller shift (12, 0, true) every time", dx, dy, ok)
+		}
 	}
 }

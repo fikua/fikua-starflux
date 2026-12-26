@@ -179,8 +179,8 @@ func IsFITSExt(name string) bool {
 }
 
 // julianDate converts a FITS DATE-OBS string (ISO 8601, e.g.
-// "2011-08-17T00:48:21" or "2011-08-17") to a Julian Date. Returns 0 if the
-// value can't be parsed.
+// "2011-08-17T00:48:21" or "2011-08-17") to a Julian Date in UTC. A value
+// without a time zone is taken as UTC. Returns 0 if it can't be parsed.
 func julianDate(dateObs string) float64 {
 	if dateObs == "" {
 		return 0
@@ -188,6 +188,8 @@ func julianDate(dateObs string) float64 {
 	layouts := []string{
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02T15:04:05",
+		"2006-01-02T15:04:05.999999999Z07:00",
+		"2006-01-02T15:04:05.999999999-0700",
 		"2006-01-02",
 	}
 	var t time.Time
@@ -201,6 +203,10 @@ func julianDate(dateObs string) float64 {
 	if err != nil {
 		return 0
 	}
+
+	// Some observatories (e.g. MicroObservatory) write local time plus its
+	// UTC offset; Julian Dates are always UTC.
+	t = t.UTC()
 
 	// Fliegel-Van Flandern algorithm for the Julian Day Number, plus the
 	// fractional day from the time-of-day (JD 0 begins at noon UTC, hence

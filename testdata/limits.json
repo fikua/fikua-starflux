@@ -1,0 +1,7 @@
+{
+  "fotodif.matched": 104,
+  "fotodif.mean_abs_diff": 0.010,
+  "synthetic.depth_error": 0.002,
+  "constant.median_scatter": 0.006,
+  "hatp32.depth_error": 0.005
+}

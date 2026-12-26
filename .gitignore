@@ -15,3 +15,7 @@
 # the astronomy/math behind the code) — not published yet; may later be
 # translated and moved into public docs or the project website.
 /docs/science/
+
+# EXOTIC sample data: it declares no licence, so it is downloaded by
+# scripts/fetch-testdata.sh and never committed.
+/testdata/external/
