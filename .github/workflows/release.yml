@@ -68,6 +68,7 @@ jobs:
           # Ubuntu 22.04 has glibc 2.35.
           newest=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
           echo "needs $newest"
+          test -n "$newest"
           test "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -n 1)" = GLIBC_2.35
       - name: Compress
         env:
