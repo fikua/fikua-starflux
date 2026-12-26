@@ -26,10 +26,12 @@ jobs:
       matrix:
         include:
           - arch: amd64
+            machine: X86-64
             runner: ubuntu-24.04
           # On arm64 fyne sets _FORTIFY_SOURCE, and Ubuntu's gcc already has it:
           # without the undefine the build stops ("redefined").
           - arch: arm64
+            machine: AArch64
             runner: ubuntu-24.04-arm
             cgo_cflags: -U_FORTIFY_SOURCE
     runs-on: ${{ matrix.runner }}
@@ -56,6 +58,21 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           FYNE=$(cd tools && go tool -n fyne)
           "$FYNE" package -os linux -app-id org.fikua.starflux -src ./cmd/starflux
+      - name: Check the processor and the oldest system it opens on
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          tar -xJf starflux.tar.xz -C /tmp
+          bin=/tmp/starflux/usr/local/bin/starflux
+          readelf -h "$bin" | grep "Machine:.*$MACHINE"
+          # Ubuntu 22.04 has glibc 2.35.
+          newest=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          echo "needs $newest"
+          test "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -n 1)" = GLIBC_2.35
+      - name: Compress
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
           mkdir -p release
           tar -czf "release/starflux-linux-${ARCH}.tar.gz" starflux.tar.xz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -162,7 +179,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft || echo none)
+          if [ "$draft" = false ]; then
+            echo "$TAG is already published: nothing to do."
+            exit 0
+          fi
+          if [ "$draft" = none ]; then
             gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes
           fi
           gh release upload "$TAG" release/* --clobber
