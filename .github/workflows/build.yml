@@ -11,6 +11,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      # The real image series of testdata is in Git LFS (81 MB). The cache keeps
+      # each run from spending the monthly LFS quota.
+      - name: List the image series
+        run: git lfs ls-files --long | cut -d ' ' -f 1 | sort > .git/lfs-files
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.git/lfs-files') }}
+      - name: Download the image series
+        run: git lfs pull
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod

@@ -1,33 +1,65 @@
 name: Release
+
+# A v* tag publishes the five installers together. A pull request that touches
+# the application or its packaging only builds them, so an update that breaks an
+# installer fails there and not on release day.
 on:
   push:
     tags:
       - "v*"
+  pull_request:
+    paths:
+      - "**.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "cmd/**"
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
 
 jobs:
   build-linux:
-    name: Build (linux)
-    runs-on: ubuntu-latest
+    name: Build (linux ${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          # On arm64 fyne sets _FORTIFY_SOURCE, and Ubuntu's gcc already has it:
+          # without the undefine the build stops ("redefined").
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            cgo_cflags: -U_FORTIFY_SOURCE
+    runs-on: ${{ matrix.runner }}
+    # The oldest system the application opens on: the binary needs the C library
+    # of the system that builds it, or a newer one.
+    container: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
     steps:
+      - name: Install build tools and Fyne system dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git gcc libc6-dev make pkg-config xz-utils \
+            libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
-      - name: Cross-compile
+      - name: Package
+        env:
+          ARCH: ${{ matrix.arch }}
+          CGO_CFLAGS: ${{ matrix.cgo_cflags }}
         run: |
-          FYNE_CROSS=$(cd tools && go tool -n fyne-cross)
-          "$FYNE_CROSS" linux -arch=amd64,arm64 -app-id=org.fikua.starflux ./cmd/starflux
-      - name: Package artifacts
-        run: |
+          FYNE=$(cd tools && go tool -n fyne)
+          "$FYNE" package -os linux -app-id org.fikua.starflux -src ./cmd/starflux
           mkdir -p release
-          for d in fyne-cross/dist/linux-*/; do
-            arch=$(basename "$d")
-            (cd "$d" && tar -czf "../../../release/starflux-${arch}.tar.gz" .)
-          done
+          tar -czf "release/starflux-linux-${ARCH}.tar.gz" starflux.tar.xz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-linux
+          name: release-linux-${{ matrix.arch }}
           path: release/*
+          if-no-files-found: error
 
   build-windows:
     name: Build (windows)
@@ -47,7 +79,7 @@ jobs:
       - name: Build installer with Inno Setup
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}" -replace '^v', ''
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME -replace '^v', '' } else { '0.0.0' }
           New-Item -ItemType Directory -Force -Path release | Out-Null
           & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" `
             "/DMyAppVersion=$version" `
@@ -58,6 +90,7 @@ jobs:
         with:
           name: release-windows
           path: release/*
+          if-no-files-found: error
 
   build-darwin:
     name: Build (darwin)
@@ -88,10 +121,12 @@ jobs:
         with:
           name: release-darwin
           path: release/*
+          if-no-files-found: error
 
   release:
     name: Publish release with provenance
     needs: [build-linux, build-windows, build-darwin]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,15 +138,29 @@ jobs:
           pattern: release-*
           path: release
           merge-multiple: true
+      - name: Check that the five installers are there
+        run: |
+          cd release
+          ls -l
+          test -s starflux-linux-amd64.tar.gz
+          test -s starflux-linux-arm64.tar.gz
+          test -s starflux-darwin-amd64.dmg
+          test -s starflux-darwin-arm64.dmg
+          test -s starflux-windows-amd64-setup.exe
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/*
-      - name: Create release and upload binaries
+      # release-please leaves the release as a draft: the website and the download
+      # links only see it once it has its installers.
+      - name: Upload the installers and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release create "${{ github.ref_name }}" release/* \
-            --repo "${{ github.repository }}" \
-            --title "${{ github.ref_name }}" \
-            --generate-notes
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --latest
