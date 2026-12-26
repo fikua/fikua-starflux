@@ -51,6 +51,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
           CGO_CFLAGS: ${{ matrix.cgo_cflags }}
         run: |
+          # The checkout belongs to another user than the container's: without
+          # this, git refuses it and Go cannot write the commit in the binary.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           FYNE=$(cd tools && go tool -n fyne)
           "$FYNE" package -os linux -app-id org.fikua.starflux -src ./cmd/starflux
           mkdir -p release
