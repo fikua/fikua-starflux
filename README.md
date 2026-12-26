@@ -31,39 +31,39 @@ Grab the [latest release](https://github.com/fikua/fikua-starflux/releases/lates
 | Linux (x86_64) | `starflux-linux-amd64.tar.gz` |
 | Linux (ARM64) | `starflux-linux-arm64.tar.gz` |
 
-All [beta releases are available here](https://github.com/fikua/fikua-starflux/releases).
+All [releases are available here](https://github.com/fikua/fikua-starflux/releases).
 
 Binaries are not code-signed yet: macOS Gatekeeper and Windows SmartScreen will warn on first launch.
-- **macOS**: right-click the app inside the mounted `.dmg` and choose "Open" instead of double-clicking (or run `xattr -cr Starflux.app` from Terminal).
+- **macOS**: drag the app to Applications, run `xattr -cr /Applications/starflux.app` in Terminal and open it. Right-click → "Open" is not enough: the app has no complete signature.
 - **Windows**: click "More info" → "Run anyway" on the SmartScreen prompt.
 
 ## Status
 
 Every roadmap item — High, Medium, and Low priority — is now implemented. The core measurement pipeline works end to end (load FITS → mark stars → aperture photometry → differential light curve → save/export), and the full surrounding workflow (configuration, resumable sessions, tilt correction, AAVSO export, bulk star detection, live watch-folder processing, field-wide variable search, Lomb-Scargle period analysis) matches FotoDif's feature set below.
 
-**Release plan:** Alpha targeted for **December 2026**, Beta in **2027** (date not yet fixed). No v1.0.0 date is set.
+**In testing.** The latest version is always the [latest release](https://github.com/fikua/fikua-starflux/releases/latest). Next: compare its results with FotoDif's on the same image series (see [Cross-validation against FotoDif](#cross-validation-against-fotodif)). Version 1.0 has no date.
 
-| Feature | Status | Priority | Target |
-| --- | --- | --- | --- |
-| Load FITS (single file / multiple files / folder) | ✅ Done | — | — |
-| Aperture photometry (centroid, aperture, sky annulus) | ✅ Done | — | — |
-| Differential magnitude light curve | ✅ Done | — | — |
-| Star-picking magnifier loupe | ✅ Done | — | — |
-| Observer (red-light) theme | ✅ Done | — | — |
-| Named/multiple stars (beyond fixed Target/Comparison/Check) | ✅ Done | High | Alpha |
-| Save/restore star positions ("Guardar/Recuperar posiciones") | ✅ Done | High | Alpha |
-| Save/restore processed session results ("Guardar datos") | ✅ Done | High | Alpha |
-| Multi-session support ("primera serie" / resume after error) | ✅ Done | High | Alpha |
-| Error tolerance control (field-shift sensitivity, 1-9 slider) | ✅ Done | High | Alpha |
-| Header metadata (MZERO/FILTER/max ADU) in star picker | ✅ Done | High | Alpha |
-| Configuration (photometry parameters) UI | ✅ Done | Medium | Beta |
-| Star-tracking drift plot | ✅ Done | Medium | Beta |
-| Light-curve tilt correction | ✅ Done | Medium | Beta |
-| AAVSO report export | ✅ Done | Medium | Beta |
-| Automatic star detection | ✅ Done | Medium | Beta |
-| Automatic (watch-folder) processing mode | ✅ Done | Low | Later |
-| Variable-star search across a field | ✅ Done | Low | Later |
-| Period analysis | ✅ Done | Low | Later |
+| Feature | Status | Priority |
+| --- | --- | --- |
+| Load FITS (single file / multiple files / folder) | ✅ Done | — |
+| Aperture photometry (centroid, aperture, sky annulus) | ✅ Done | — |
+| Differential magnitude light curve | ✅ Done | — |
+| Star-picking magnifier loupe | ✅ Done | — |
+| Observer (red-light) theme | ✅ Done | — |
+| Named/multiple stars (beyond fixed Target/Comparison/Check) | ✅ Done | High |
+| Save/restore star positions ("Guardar/Recuperar posiciones") | ✅ Done | High |
+| Save/restore processed session results ("Guardar datos") | ✅ Done | High |
+| Multi-session support ("primera serie" / resume after error) | ✅ Done | High |
+| Error tolerance control (field-shift sensitivity, 1-9 slider) | ✅ Done | High |
+| Header metadata (MZERO/FILTER/max ADU) in star picker | ✅ Done | High |
+| Configuration (photometry parameters) UI | ✅ Done | Medium |
+| Star-tracking drift plot | ✅ Done | Medium |
+| Light-curve tilt correction | ✅ Done | Medium |
+| AAVSO report export | ✅ Done | Medium |
+| Automatic star detection | ✅ Done | Medium |
+| Automatic (watch-folder) processing mode | ✅ Done | Low |
+| Variable-star search across a field | ✅ Done | Low |
+| Period analysis | ✅ Done | Low |
 
 **High**: needed for a basic real observing session end to end. **Medium**: makes results usable/shareable and the tool configurable. **Low**: advanced tools FotoDif offers on top of a working session — valuable, but not blocking day-to-day use.
 
