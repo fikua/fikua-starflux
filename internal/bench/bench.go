@@ -7,9 +7,11 @@
 package bench
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -54,8 +56,8 @@ func LoadLimits(path string) (map[string]float64, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bench: read limits: %w", err)
 	}
-	var limits map[string]float64
-	if err := json.Unmarshal(data, &limits); err != nil {
+	limits, err := decodeLimits(data)
+	if err != nil {
 		return nil, fmt.Errorf("bench: parse %s: %w", path, err)
 	}
 	known := make(map[string]bool, len(metricNames))
@@ -72,6 +74,43 @@ func LoadLimits(path string) (map[string]float64, error) {
 		}
 	}
 	return limits, errors.Join(errs...)
+}
+
+// decodeLimits reads a flat JSON object of numbers. encoding/json would turn
+// a null into 0 and keep the last of two equal keys, and both can relax a
+// limit without anyone noticing.
+func decodeLimits(data []byte) (map[string]float64, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, errors.New("want a JSON object")
+	}
+	limits := make(map[string]float64)
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		name := key.(string) // the decoder only returns strings as object keys
+		if _, repeated := limits[name]; repeated {
+			return nil, fmt.Errorf("%s appears twice", name)
+		}
+		value, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		number, ok := value.(float64)
+		if !ok {
+			return nil, fmt.Errorf("the limit of %s is not a number", name)
+		}
+		limits[name] = number
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("unexpected content after the object")
+	}
+	return limits, nil
 }
 
 // Run computes every metric from the data under testdata. A benchmark whose

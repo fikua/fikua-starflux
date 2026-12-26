@@ -56,7 +56,7 @@ func addGaussianStarSignal(img *fits.Image, cx, cy, amplitude, sigma float64) {
 // When a comparison star then failed for that same frame, the frame
 // contributed no observation at all, but the drift entry had already been
 // recorded — desyncing the drift slice from the observations slice it's
-// meant to stay index-aligned with (see measureSeriesResult's doc comment),
+// meant to stay index-aligned with (see SeriesResult's doc comment),
 // and eventually indexing past the end of the shorter slice.
 //
 // This test builds one frame where the target measures successfully but

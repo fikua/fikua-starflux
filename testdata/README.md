@@ -4,7 +4,7 @@ Reference data from [FotoDif](../docs/fotodif/README.md), used to validate Starf
 
 Files under `fits/` are tracked with [Git LFS](https://git-lfs.com) — run `git lfs install` once, then clone/pull normally.
 
-- `fits/` — 109 FITS frames (`v_000.fit`–`v_108.fit`) from a real differential photometry session, the same series FotoDif's own manual uses as its worked example.
+- `fits/` — 108 FITS frames (`v_000.fit`–`v_108.fit`, without `v_033.fit`) from a real differential photometry session, the same series FotoDif's own manual uses as its worked example.
 - `external/hatp32/` — 142 FITS frames of a HAT-P-32 b transit (2017-12-20) from the [EXOTIC sample data](https://github.com/rzellem/EXOTIC_sampledata). They declare no licence, so they are not in the repository: `scripts/fetch-testdata.sh` downloads them.
 - `limits.json` — the limits that `photobench check` enforces.
 - `period-analysis/` — magnitude/Julian-date series (`i1.txt`–`i6.txt`) for validating period-analysis calculations.
@@ -26,7 +26,9 @@ go test -tags acceptance ./acceptance/...
 | `fotodif.mean_abs_diff` | mean difference with FotoDif, in magnitudes, without the constant offset (3 px aperture) |
 | `synthetic.depth_error` | worst error on a synthetic transit of exactly 0.020 mag, over 5 noise draws |
 | `constant.median_scatter` | noise of a typical constant star (4 px aperture, centroid 4, annulus 12–20) |
-| `hatp32.depth_error` | difference with the published depth of HAT-P-32 b, with the default configuration |
+| `hatp32.depth_error` | difference with the published depth of HAT-P-32 b, with the default configuration and without the night's linear trend |
+
+Losing more than 5 % of the images in any of the last three is an error, whatever the metric says.
 
 Rules: the known truth wins over FotoDif. A limit is never relaxed to make a change pass, and no parameter is tuned for one series only. A better result is a reason to tighten the limit.
 

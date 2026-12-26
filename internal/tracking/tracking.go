@@ -81,7 +81,7 @@ type Tracker struct {
 	// the first frame. Used with cadenceJD to detect a missing-file gap
 	// in the series (e.g. v_032.fit then v_034.fit with no v_033.fit on
 	// disk): unlike an excluded image, a missing file leaves no trace in
-	// s.series for framesSinceSuccess to count, so the frame-index-based
+	// the series for framesSinceSuccess to count, so the frame-index-based
 	// gap tracking alone would treat it as an ordinary single-frame step
 	// and under-tolerate the correspondingly larger real-world
 	// displacement.
@@ -93,6 +93,7 @@ type Tracker struct {
 	cadenceJD float64
 }
 
+// NewTracker returns a tracker that starts at the stars' marked positions.
 func NewTracker(target Star, comps []Star) *Tracker {
 	t := &Tracker{
 		targetName: target.Name,
@@ -362,13 +363,13 @@ type trackedStarMeasurement struct {
 // observation at all, and an unconditionally appended drift entry would
 // silently desync t.targetDrift from the eventual obs/attempted slices
 // built in MeasureSeries (they're meant to stay index-aligned, per
-// measureSeriesResult's doc comment).
+// SeriesResult's doc comment).
 func (t *Tracker) measureFrame(img *fits.Image, cfg config.Config) (targetRes photometry.Result, compResults []photometry.Result, targetDrift float64, err error) {
 	// cadenceGap counts how many typical frame intervals actually elapsed
 	// since the last attempted image, per the images' own timestamps —
 	// normally 1, but larger when a file is missing from the series on
 	// disk (an interval framesSinceSuccess can't see, since a missing
-	// file has no entry in s.series to count at all). Scaling maxJump and
+	// file has no entry in the series to count at all). Scaling maxJump and
 	// the reacquire search by this real elapsed time, not just by
 	// skipped-attempt count, keeps tolerance matched to how far the star
 	// could plausibly have actually moved.
@@ -720,7 +721,7 @@ func fluxWithinTolerance(expectedFlux, candidateFlux float64) bool {
 }
 
 // reacquireGapFrames combines framesSinceSuccess (skipped/errored attempts
-// counted by index within s.series) with cadenceGap (elapsed time between
+// counted by index within the series) with cadenceGap (elapsed time between
 // this and the last attempted image, in units of the series' typical
 // frame interval — see jdCadenceGap) into the gapFrames value passed to
 // reacquireStar, taking whichever signal indicates the larger real gap.
@@ -730,7 +731,7 @@ func fluxWithinTolerance(expectedFlux, candidateFlux float64) bool {
 // it's only incremented after the failure is recorded, but the failing
 // star is already effectively one frame out of date). cadenceGap alone
 // catches the complementary case framesSinceSuccess can't see at all: a
-// file missing from disk between two present, back-to-back-in-s.series
+// file missing from disk between two present, back-to-back-in-the-series
 // images, which advances no skip counter but still means real time (and
 // real possible displacement) elapsed.
 func reacquireGapFrames(framesSinceSuccess, cadenceGap int) int {

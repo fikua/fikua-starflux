@@ -59,6 +59,9 @@ func Load(path string) (*Image, error) {
 	}
 	defer file.Close()
 
+	if len(file.HDUs()) == 0 {
+		return nil, fmt.Errorf("fits: %s: no image data (empty file?)", path)
+	}
 	hdu := file.HDU(0)
 	header := hdu.Header()
 

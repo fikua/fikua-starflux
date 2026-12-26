@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -77,6 +78,14 @@ func runMeasure(args []string, stdout, stderr io.Writer) error {
 	if *dir == "" || target.Name == "" || len(comps) == 0 {
 		return fmt.Errorf("-dir, -target and at least one -comp are required\n%s", usage)
 	}
+	for _, c := range comps {
+		if c.X == target.X && c.Y == target.Y {
+			return fmt.Errorf("the target %v,%v is also a comparison star", c.X, c.Y)
+		}
+	}
+	if cfg.CentroidHalfWidth < 1 || cfg.CentroidHalfWidth > maxPixels {
+		return fmt.Errorf("-centroid must be between 1 and %d, got %d", maxPixels, cfg.CentroidHalfWidth)
+	}
 	if a := cfg.Aperture; !(a.R > 0 && a.RIn >= a.R && a.ROut > a.RIn) {
 		return fmt.Errorf("radii must satisfy 0 < aperture <= inner annulus < outer annulus, got %v, %v, %v", a.R, a.RIn, a.ROut)
 	}
@@ -102,6 +111,10 @@ func runMeasure(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintln(stdout, "file,jd,mag")
 	for i, obs := range result.Observations {
 		name := filepath.Base(result.Attempted[i].Path)
+		if obs.JD == 0 {
+			fmt.Fprintf(stderr, "%s: no readable date in DATE-OBS\n", name)
+			continue
+		}
 		point, err := timeseries.DifferentialMagnitude(obs)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", name, err)
@@ -123,6 +136,9 @@ func runCheck(args []string, stdout, stderr io.Writer) error {
 	limitsPath := flags.String("limits", "", "limits file (default TESTDATA/limits.json)")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q\n%s", flags.Arg(0), usage)
 	}
 	if *limitsPath == "" {
 		*limitsPath = filepath.Join(*testdata, "limits.json")
@@ -148,6 +164,10 @@ func runCheck(args []string, stdout, stderr io.Writer) error {
 	return runErr
 }
 
+// maxPixels bounds every position and radius: far larger than any sensor,
+// and small enough that a typing error cannot keep the program busy.
+const maxPixels = 100000
+
 func parsePair(s string) (a, b float64, err error) {
 	first, second, ok := strings.Cut(s, ",")
 	if !ok {
@@ -155,5 +175,13 @@ func parsePair(s string) (a, b float64, err error) {
 	}
 	a, errA := strconv.ParseFloat(strings.TrimSpace(first), 64)
 	b, errB := strconv.ParseFloat(strings.TrimSpace(second), 64)
-	return a, b, errors.Join(errA, errB)
+	if err := errors.Join(errA, errB); err != nil {
+		return 0, 0, err
+	}
+	for _, v := range []float64{a, b} {
+		if !(math.Abs(v) <= maxPixels) { // also true for NaN
+			return 0, 0, fmt.Errorf("%v is not a usable number of pixels", v)
+		}
+	}
+	return a, b, nil
 }

@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"errors"
 	"math"
 	"math/rand/v2"
 	"sync"
@@ -30,6 +31,7 @@ type syntheticStar struct {
 // realizations, so that one lucky draw cannot hide a regression.
 func syntheticTransit() ([]Metric, error) {
 	depthErrors := make([]float64, syntheticSeeds)
+	errs := make([]error, syntheticSeeds)
 	var wg sync.WaitGroup
 	for seed := range depthErrors {
 		wg.Go(func() {
@@ -38,14 +40,20 @@ func syntheticTransit() ([]Metric, error) {
 			middle := syntheticStart + float64(syntheticFrames)/2/1440
 			depth := transitDepth(points, syntheticHours, func(jd float64) float64 { return (jd - middle) * 24 })
 			depthErrors[seed] = math.Abs(depth - syntheticDepth)
+			errs[seed] = enoughMeasured("synthetic transit", len(points), len(series))
 		})
 	}
 	wg.Wait()
-	worst := 0.0
-	for _, e := range depthErrors {
-		worst = math.Max(worst, e) // math.Max keeps a NaN
+	return []Metric{{Name: SyntheticDepthError, Value: worst(depthErrors)}}, errors.Join(errs...)
+}
+
+// worst is the largest value, or NaN if any value is NaN.
+func worst(values []float64) float64 {
+	w := 0.0
+	for _, v := range values {
+		w = math.Max(w, v)
 	}
-	return []Metric{{Name: SyntheticDepthError, Value: worst}}, nil
+	return w
 }
 
 func syntheticSeries(seed uint64) (series []*fits.Image, target tracking.Star, comps []tracking.Star) {

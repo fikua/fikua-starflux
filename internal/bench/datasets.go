@@ -2,6 +2,7 @@ package bench
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -105,27 +106,26 @@ func readFotoDif(path string) ([]timeseries.Point, error) {
 	return points, nil
 }
 
-// constantStars measures the brightest stars of the FotoDif field against
-// each other. Nearly all of them are constant, so the scatter of a typical
-// one is the noise that Starflux adds.
+// constantStarPositions are the 25 brightest stars of v_000.fit that stay
+// inside the frame during the whole series. They are fixed here, not
+// detected on each run, so a change in detection cannot change what this
+// metric measures.
+var constantStarPositions = [][2]float64{
+	{447, 281}, {370, 373}, {544, 399}, {473, 232}, {512, 331},
+	{197, 363}, {292, 64}, {242, 277}, {124, 323}, {319, 120},
+	{259, 160}, {550, 137}, {330, 344}, {449, 91}, {277, 352},
+	{161, 193}, {221, 187}, {525, 214}, {273, 218}, {489, 371},
+	{203, 139}, {613, 302}, {665, 252}, {452, 230}, {237, 352},
+}
+
+// constantStars measures bright stars of the FotoDif field against each
+// other. Nearly all of them are constant, so the scatter of a typical one
+// is the noise that Starflux adds. The median does not see a few bad stars,
+// so losing any star is an error of its own.
 func constantStars(series []*fits.Image) ([]Metric, error) {
-	const (
-		count  = 25
-		margin = 60 // pixels; the field drifts up to 25 during the series
-	)
-	first := series[0]
-	var stars []tracking.Star
-	for _, d := range photometry.DetectStars(first, 0, 10, 8) {
-		if d.X < margin || d.Y < margin || d.X > float64(first.W-margin) || d.Y > float64(first.H-margin) {
-			continue
-		}
-		stars = append(stars, tracking.Star{Name: fmt.Sprintf("S%d", len(stars)+1), X: d.X, Y: d.Y})
-		if len(stars) == count {
-			break
-		}
-	}
-	if len(stars) < count {
-		return nil, fmt.Errorf("bench: constant stars: %d stars detected, want %d", len(stars), count)
+	stars := make([]tracking.Star, len(constantStarPositions))
+	for i, p := range constantStarPositions {
+		stars[i] = tracking.Star{Name: fmt.Sprintf("S%d", i+1), X: p[0], Y: p[1]}
 	}
 
 	// These are the settings the limit was set with. The app's default
@@ -133,20 +133,29 @@ func constantStars(series []*fits.Image) ([]Metric, error) {
 	cfg := config.Default()
 	cfg.CentroidHalfWidth = 4
 	cfg.Aperture = photometry.Aperture{R: 4, RIn: 12, ROut: 20}
-	scatters := make([]float64, count)
+	scatters := make([]float64, len(stars))
+	errs := make([]error, len(stars))
 	var wg sync.WaitGroup
 	for i := range stars {
 		wg.Go(func() {
 			comps := append(append([]tracking.Star(nil), stars[:i]...), stars[i+1:]...)
 			points := measure(series, stars[i], comps, cfg)
-			scatters[i] = math.Inf(1) // a star lost for most of the series is not a quiet one
-			if len(points) >= len(series)*9/10 {
-				scatters[i] = robustScatter(magnitudes(points))
-			}
+			scatters[i] = robustScatter(magnitudes(points))
+			errs[i] = enoughMeasured("constant star "+stars[i].Name, len(points), len(series))
 		})
 	}
 	wg.Wait()
-	return []Metric{{Name: ConstantMedianScatter, Value: median(scatters)}}, nil
+	return []Metric{{Name: ConstantMedianScatter, Value: median(scatters)}}, errors.Join(errs...)
+}
+
+// enoughMeasured fails when a benchmark loses frames: the rest could still
+// give a good number and hide the loss.
+func enoughMeasured(what string, measured, total int) error {
+	const minFraction = 0.95
+	if float64(measured) < minFraction*float64(total) {
+		return fmt.Errorf("bench: %s: only %d of %d images measured", what, measured, total)
+	}
+	return nil
 }
 
 func magnitudes(points []timeseries.Point) []float64 {
@@ -184,25 +193,41 @@ func hatP32(dir string) ([]Metric, error) {
 		return (phase - math.Round(phase)) * period * 24
 	})
 	published := -2.5 * math.Log10(1-radiusRatio*radiusRatio)
-	return []Metric{{Name: HATP32DepthError, Value: math.Abs(depth - published)}}, nil
+	return []Metric{{Name: HATP32DepthError, Value: math.Abs(depth - published)}},
+		enoughMeasured("HAT-P-32 b", len(points), len(series))
 }
 
 // transitDepth is the median magnitude inside a transit minus the median
-// outside. hoursFromCenter gives a point's distance to mid-transit. Points
-// near ingress and egress are on the slope and are not used.
+// outside, after removing the straight line that fits the points outside
+// (airmass and drift tilt a real night). hoursFromCenter gives a point's
+// distance to mid-transit. Points near ingress and egress are on the slope
+// and are not used.
 func transitDepth(points []timeseries.Point, durationHours float64, hoursFromCenter func(jd float64) float64) float64 {
 	const (
 		insideHalves  = 0.7 // of half the duration
 		outsideHalves = 1.1
 	)
-	var inside, outside []float64
+	var inside, outside []timeseries.Point
 	for _, p := range points {
-		switch h := math.Abs(hoursFromCenter(p.JD)); {
-		case h < insideHalves*durationHours/2:
-			inside = append(inside, p.DiffMag)
-		case h > outsideHalves*durationHours/2:
-			outside = append(outside, p.DiffMag)
+		h := hoursFromCenter(p.JD)
+		p.JD = h // hours keep the fit accurate; full Julian Dates do not
+		switch {
+		case math.Abs(h) < insideHalves*durationHours/2:
+			inside = append(inside, p)
+		case math.Abs(h) > outsideHalves*durationHours/2:
+			outside = append(outside, p)
 		}
 	}
-	return median(inside) - median(outside)
+	slope, intercept, err := timeseries.FitBaseline(outside, [][2]float64{{math.Inf(-1), math.Inf(1)}})
+	if err != nil {
+		return math.NaN() // never passes a limit
+	}
+	residuals := func(points []timeseries.Point) []float64 {
+		values := make([]float64, len(points))
+		for i, p := range points {
+			values[i] = p.DiffMag - (slope*p.JD + intercept)
+		}
+		return values
+	}
+	return median(residuals(inside)) - median(residuals(outside))
 }

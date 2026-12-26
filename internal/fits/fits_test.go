@@ -358,6 +358,16 @@ func TestLoad_missingFile(t *testing.T) {
 	}
 }
 
+func TestLoad_emptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.fits")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("expected an error for an empty file, got nil")
+	}
+}
+
 func TestJulianDate(t *testing.T) {
 	cases := []struct {
 		dateObs string

@@ -37,3 +37,44 @@ func TestMeasureSeries_recordsEveryOutcome(t *testing.T) {
 		t.Errorf("tracked comparison stars = %+v, want C", c)
 	}
 }
+
+// A field that jumps while frames are being lost must be found again. The
+// allowed jump grows with the number of frames lost, so this also proves
+// that both failed and excluded frames are counted.
+func TestMeasureSeries_recoversAfterAGap(t *testing.T) {
+	frame := func(shift float64, included, withComp bool, jd float64) *fits.Image {
+		img := newTestImage(160, 160, 100)
+		addGaussianStarSignal(img, 60+shift, 60, 5000, 1.5)
+		if withComp {
+			addGaussianStarSignal(img, 110+shift, 110, 5000, 1.5)
+		}
+		img.Included, img.JD = included, jd
+		return img
+	}
+	cfg := config.Default()
+	cfg.CentroidHalfWidth = 3 // smaller than the jump: only a re-acquisition can find the stars
+	target, comps := Star{Name: "T", X: 60, Y: 60}, []Star{{Name: "C", X: 110, Y: 110}}
+
+	for name, gap := range map[string][]*fits.Image{
+		"excluded": {frame(0, false, true, 0), frame(0, false, true, 0)},
+		"failed":   {frame(0, true, false, 0), frame(0, true, false, 0)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			series := append([]*fits.Image{frame(0, true, true, 0)}, gap...)
+			series = append(series, frame(9, true, true, 0), frame(9, true, true, 0))
+
+			got := MeasureSeries(series, target, comps, cfg)
+
+			back, after := got.Outcomes[3], got.Outcomes[4]
+			if back.Err != nil || back.RecoveredAfterGap != 2 {
+				t.Fatalf("first frame after the gap: err %v, RecoveredAfterGap %d; want no error and 2", back.Err, back.RecoveredAfterGap)
+			}
+			if d := back.Target.X - 69; d < -0.1 || d > 0.1 {
+				t.Errorf("target tracked at x = %.2f, want 69: positions must be the ones after the frame", back.Target.X)
+			}
+			if after.Err != nil || after.RecoveredAfterGap != 0 {
+				t.Errorf("next frame: err %v, RecoveredAfterGap %d; want an ordinary success", after.Err, after.RecoveredAfterGap)
+			}
+		})
+	}
+}
